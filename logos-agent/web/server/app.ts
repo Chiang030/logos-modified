@@ -17,6 +17,7 @@ import { asset } from "./assets.ts";
 import { CadPreview } from "./cad-preview.ts";
 import { Feedback, feedbackRoute } from "./feedback.ts";
 import { Demos, demoRoute } from "./demos.ts";
+import { platformRoute } from "./platform/routes.ts";
 
 const productVersion: string = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")).version;
 
@@ -69,6 +70,7 @@ async function route(s: Services & Control & { cad: CadPreview; feedback: Feedba
     finally { await handle.close(); }
     return;
   }
+  if (await platformRoute(store,auth.user,url,req,res,s.files)) return;
   if (await demoRoute(s.demos,store,s.files,auth.user,url,req,res)) return;
   if (await feedbackRoute(s.feedback,auth.user,url,req,res)) return;
   if (await control(s,auth.user,url,req,res)) return;

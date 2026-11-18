@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { Store } from "../../server/store.ts";
+import { WorkspaceFiles } from "../../server/files.ts";
+import { createHandler } from "../../server/app.ts";
+import type { Config } from "../../server/auth.ts";
+
+test("platform pilot uses actual application login/CSRF, default-off, project isolation and immutable versions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "logos-platform-http-")), store = new Store(join(root, "db.sqlite"));
+  const alice = store.user("alice", "Alice"), bob = store.user("bob", "Bob");
+  const a = store.login(alice), b = store.login(bob), project = store.createProject(alice.id, "private", "private");
+  const config = { data: root, publicUrl: "http://127.0.0.1", preview: false } as Config;
+  const server = createServer(createHandler({ store, files: new WorkspaceFiles(join(root, "users")), assets: root, config }));
+  const previous = process.env.LOGOS_PLATFORM_PILOT;
+  try {
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    config.publicUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const path = "/api/platform/cases?project=" + project.id;
+    const request = (identity = a, data?: unknown, csrf = identity.csrf): Promise<Response> => fetch(config.publicUrl + path, { method: data === undefined ? "GET" : "POST", headers: { Cookie: "logos_session=" + identity.token, Origin: config.publicUrl, "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: data === undefined ? undefined : JSON.stringify(data) });
+    delete process.env.LOGOS_PLATFORM_PILOT;
+    assert.equal((await fetch(config.publicUrl + path)).status, 401);
+    assert.equal((await request()).status, 404);
+    assert.equal(store.db.prepare("SELECT name FROM sqlite_master WHERE name='platform_cases'").get(), undefined);
+    process.env.LOGOS_PLATFORM_PILOT = "1";
+    const value = { schema_version: 1, case_id: "beam", revision: "v1", title: "private beam", domain: "structure", limits: "fixture only", units: { length: "m" }, sources: [{ source: "fixture", sha256: "a".repeat(64) }] };
+    const payload = { project: project.id, action: "propose", case: value, owner: bob.id };
+    assert.equal((await request(a, payload, "bad")).status, 403);
+    assert.equal((await request(b, payload)).status, 404);
+    assert.equal((await request(a, payload)).status, 201);
+    assert.equal((await request(a, { ...payload, case: { ...value, title: "overwrite" } })).status, 409);
+    assert.equal((await request(a, { ...payload, case: { ...value, revision: "v2", sources: [null] } })).status, 400);
+    assert.deepEqual((await (await request()).json()).cases, [value]);
+    assert.equal((await request(b)).status, 404);
+    const memoryUrl = config.publicUrl + "/api/platform/memory?project=" + project.id;
+    const proposeMemory = (payload: unknown): Promise<Response> => fetch(memoryUrl, { method: "POST", headers: { Cookie: "logos_session=" + a.token, Origin: config.publicUrl, "X-CSRF-Token": a.csrf, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const memoryPayload = { project: project.id, action: "propose", key: "beam", content: "候选经验", requestId: "memory-1", evidence: [{ kind: "fixture", ref: "beam" }], owner: bob.id, actor: bob.id, role: "reviewer", status: "published" };
+    const memoryResponse = await proposeMemory(memoryPayload);
+    assert.equal(memoryResponse.status, 201);
+    const record = (await memoryResponse.json()).memory;
+    assert.equal(record.status, "candidate"); assert.equal(record.owner, alice.id); assert.equal(record.proposer, alice.id);
+    assert.deepEqual((await (await fetch(memoryUrl, { headers: { Cookie: "logos_session=" + a.token } })).json()).memories, []);
+    assert.equal((await proposeMemory({ ...memoryPayload, action: "approve" })).status, 400);
+    assert.equal((await proposeMemory({ ...memoryPayload, content: "different" })).status, 409);
+    const documentUrl = config.publicUrl + "/api/platform/documents?project=" + project.id;
+    const putDocument = (data: unknown, identity = a): Promise<Response> => fetch(documentUrl, { method: "POST", headers: { Cookie: "logos_session=" + identity.token, Origin: config.publicUrl, "X-CSRF-Token": identity.csrf, "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    const document = { document_id: "guide", version: "v1", title: "梁说明", text: "非结构化资料：参考悬臂梁。", sources: [{ source: "fixture.txt", sha256: "a".repeat(64) }] };
+    assert.equal((await putDocument({ project: project.id, action: "put", document, owner: bob.id })).status, 201);
+    assert.equal((await putDocument({ project: project.id, action: "put", document }, b)).status, 404);
+    const documentSearch = documentUrl + "&q=" + encodeURIComponent("非结构化");
+    assert.equal((await (await fetch(documentSearch, { headers: { Cookie: "logos_session=" + a.token } })).json()).documents.length, 1);
+    assert.equal((await putDocument({ project: project.id, action: "retract", document_id: "guide", version: "v1" })).status, 200);
+    assert.deepEqual((await (await fetch(documentSearch, { headers: { Cookie: "logos_session=" + a.token } })).json()).documents, []);
+    const toolRequest = (args: Record<string, unknown>, identity = a, csrf = identity.csrf): Promise<Response> => fetch(config.publicUrl + "/api/platform/tool", { method: "POST", headers: { Cookie: "logos_session=" + identity.token, Origin: config.publicUrl, "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify({ project: project.id, call: { operation: "case.search", arguments: args } }) });
+    assert.equal((await toolRequest({}, a, "bad")).status, 403);
+    assert.equal((await toolRequest({}, b)).status, 404);
+    assert.equal((await toolRequest({ owner: bob.id })).status, 400);
+    assert.deepEqual((await (await toolRequest({})).json()).result, [value]);
+    // No model-visible endpoint can assert a successful solve, run the checker or publish a baseline.
+    assert.equal((await request(a, { project: project.id, action: "finish", acceptance: "passed" })).status, 400);
+  } finally {
+    if (previous === undefined) delete process.env.LOGOS_PLATFORM_PILOT; else process.env.LOGOS_PLATFORM_PILOT = previous;
+    server.closeAllConnections(); await new Promise<void>(done => server.close(() => done()));
+    store.close(); await rm(root, { recursive: true, force: true });
+  }
+});
