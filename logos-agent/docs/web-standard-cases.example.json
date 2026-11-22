@@ -1,0 +1,58 @@
+{
+  "demos": [
+    {
+      "id": "drone-modal",
+      "name": "无人机 · 整机模态演示",
+      "summary": "通过 LOGOS 实际执行自由/地面模态，展示频率和真实一阶振型；演示输出不等于工程验收。",
+      "limits": "85实体等效整机，材料/连接为演示假设；不代表飞行安全、强度认证或实验验证。",
+      "prompt": "请在这个无人机整机模态演示项目中实际执行一次完整演示：先读取 DEMO.md、MANIFEST.json 和 inputs，核对 source hash 与单位 N-mm-tonne；确认当前是无人机项目而不是旋翼/电路。使用包内唯一 run_modal_case.py，在项目外新建本次 free 和 ground 输出目录，先实际运行 free 再检查进程后运行 ground，每个工况最多4核/900秒，禁止并行、覆盖旧结果或盲目重试。逐步展示输入核对、模型/材料假设、求解工具调用、日志和15阶频率；完成后用包内 POST1 入口对 ground 结果生成一阶真实节点振型预览，打开结果 SVG/HTML并提供项目内下载路径。明确说明任意模态幅值不是载荷位移、等效材料/接触警告和未做工程验收；不要用旧beam或历史结果替代本次执行。若失败，保留错误、命令和输出，检查进程后报告具体原因，不假称完成。",
+      "root": "<SERVER_PRIVATE_DEMO_ROOT>/drone-modal",
+      "files": [
+        [
+          "MANIFEST.json",
+          "MANIFEST.json"
+        ],
+        [
+          "WEB-TASK.txt",
+          "WEB-TASK.txt"
+        ]
+      ]
+    },
+    {
+      "id": "rotor-cfd",
+      "name": "旋翼 · CFD演示计算",
+      "summary": "通过 LOGOS 实际执行有限迭代旋翼CFD，展示推力/有量纲力矩、残差和运行过程。",
+      "limits": "NASA启发两叶NACA0012粗网格/全域MRF演示；有限迭代，未声明收敛或物理验证。",
+      "prompt": "请在这个旋翼CFD演示项目中实际执行一次有限迭代计算：先读取 DEMO.md、SOURCE.md、MANIFEST.json 和输入网格，核对 approved mesh hash、两叶几何、旋转轴+Z、1250rpm/8度参考条件与限制。确认当前是旋翼项目而不是空气管流。使用包内唯一 run_rotor_demo.py，在项目外新建全新输出目录，默认2核/300迭代/300秒，单次启动不自动重试。实际展示Fluent导入检查、MRF/能量/SST配置、迭代等待、推力/有量纲力矩/残差曲线和报告；打开生成的SVG/CSV/报告并给出项目内下载路径。明确有限迭代可能未收敛、粗网格无y+/网格独立性、边界回流与root假设限制；不要把参考CT或旧结果当本次通过。失败先保留日志、检查进程和claim，不盲重试。",
+      "root": "<SERVER_PRIVATE_DEMO_ROOT>/rotor-cfd",
+      "files": [
+        [
+          "MANIFEST.json",
+          "MANIFEST.json"
+        ],
+        [
+          "WEB-TASK.txt",
+          "WEB-TASK.txt"
+        ]
+      ]
+    },
+    {
+      "id": "esp32-source-review",
+      "name": "ESP32-IMU-STRAIN · 电路源工程审查",
+      "summary": "通过 LOGOS 解析指定 epro2，提取BOM/板级网络并展示原理图与PCB源预览。",
+      "limits": "源工程信息提取演示；未转换KiCad，未运行原生ERC/DRC/SPICE或制造检查。",
+      "prompt": "请在这个ESP32源工程审查项目中实际执行一次完整审查：先确认 inputs/ESP32-IMU-STRAIN-V0_2026-11-02.epro2 hash 为 b53aff38bc5742b7224393fecdd17372913b9ce025ac866e612359b3cb83fc21（若不符停止），确认当前不是模态或旋翼项目。使用包内 run_circuit_demo.py 在全新输出目录运行解析测试、完整JSON、BOM CSV、PCB pad-net CSV 和四张源内嵌预览；逐步展示真实工具调用、测试输出、原件/页/位号/网络统计、Q1多实例和空网pad待核查事项。打开预览HTML/图片、CSV和报告并提供项目内下载链接。明确这是源信息审查，不是电压电流仿真、KiCad重建、ERC/DRC或制造验收；不得上传源文件到第三方、不得修改原件、不得把旧LED板结果替代本次执行。",
+      "root": "<SERVER_PRIVATE_DEMO_ROOT>/esp32-source-review",
+      "files": [
+        [
+          "MANIFEST.json",
+          "MANIFEST.json"
+        ],
+        [
+          "WEB-TASK.txt",
+          "WEB-TASK.txt"
+        ]
+      ]
+    }
+  ]
+}
