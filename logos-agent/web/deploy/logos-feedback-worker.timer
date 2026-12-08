@@ -1,0 +1,10 @@
+[Unit]
+Description=Process new LOGOS feedback and release decisions
+
+[Timer]
+OnActiveSec=10s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

@@ -1,4 +1,5 @@
 import { ImageAttachments, readImageFile, type DraftImage } from "./components/ImageAttachments";
+import { attachmentMessage, type DraftFile } from "./components/attachment-draft";
 import { SettingsPanel } from "./components/SettingsPanel";
 import type { MemberIdentity } from "../../src/shared/members";
 import { HistoryMenu } from "./components/HistoryMenu";
@@ -58,7 +59,15 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
   const [modelOpen, setModelOpen] = useState(false);
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const [images, setImages] = useState<DraftImage[]>([]);
+  const [files, setFiles] = useState<DraftFile[]>([]);
+  const draftFiles = useRef<DraftFile[]>([]);
+  const fileSources = useRef(new Map<string, File>());
+  const fileUploads = useRef(new Map<string, AbortController>());
+  const fileSequence = useRef(0);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [readingImages, setReadingImages] = useState(false);
+  const updateFiles = (value: DraftFile[]): void => { draftFiles.current = value; setFiles(value); };
   const pendingImageSend = useRef(false);
   const sendSequence = useRef(0), pendingDraftRequest = useRef<number | undefined>(undefined);
   const preserveDraftOnReset = useRef(false);
@@ -69,6 +78,9 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
   const clearImageDraft = (): void => {
     draftEpoch.current++; imageReads.current = 0; setReadingImages(false);
     draftImages.current = []; setImages([]); pendingImageSend.current = false; pendingDraftRequest.current = undefined;
+    for (const controller of fileUploads.current.values()) controller.abort();
+    fileUploads.current.clear(); fileSources.current.clear(); updateFiles([]);
+    dragDepth.current = 0; setDragging(false);
   };
   const [inputValue, setInputValue] = useState("");
   const [error, setError] = useState<string>();
@@ -119,7 +131,8 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
         case "session/loading": setLoading(message.loading); break;
         case "runtime/status": setStatus(message.status); setStatusDetail(message.detail); break;
         case "runtime/config": setRuntimeConfig(message.config); break;
-        case "runtime/error": pendingImageSend.current = false; setSending(false); setError(message.message); setDiagnostics((current) => current.includes(message.message) ? current : [...current, message.message]); setDiagnosticsVisible(true); if (message.fatal !== false) setStatus("error"); break;
+        case "runtime/warning": setStatusDetail(message.message); setDiagnostics((current) => current.includes(message.message) ? current : [...current, message.message]); setDiagnosticsVisible(true); break;
+        case "runtime/error": pendingImageSend.current = false; pendingDraftRequest.current = undefined; setSending(false); setError(message.message); setDiagnostics((current) => current.includes(message.message) ? current : [...current, message.message]); setDiagnosticsVisible(true); if (message.fatal !== false) setStatus("error"); break;
         case "session/list": setSessions(message.sessions); setActiveSessionId(message.activeSessionId); break;
         case "session/reset":
           if (!preserveDraftOnReset.current) clearImageDraft();
@@ -165,7 +178,7 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
 
   useEffect(() => {
     clearImageDraft(); preserveDraftOnReset.current = false;
-    return () => { draftEpoch.current++; };
+    return () => { draftEpoch.current++; for (const controller of fileUploads.current.values()) controller.abort(); fileUploads.current.clear(); fileSources.current.clear(); };
   }, [host]);
   const addImages = async (files: File[]): Promise<void> => {
     if (!files.length || pendingImageSend.current) return;
@@ -181,17 +194,58 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
     } catch (error) { if (epoch === draftEpoch.current) setError(error instanceof Error ? error.message : "图片读取失败"); }
     finally { if (epoch === draftEpoch.current) { imageReads.current--; setReadingImages(imageReads.current > 0); } }
   };
+  const uploadFile = async (id: string): Promise<void> => {
+    const file = fileSources.current.get(id); if (!file || !host.uploadAttachment || fileUploads.current.has(id)) return;
+    const epoch = draftEpoch.current, controller = new AbortController();
+    fileUploads.current.set(id, controller);
+    updateFiles(draftFiles.current.map(item => item.id === id ? { ...item, status: "uploading", error: undefined } : item));
+    try {
+      const uploaded = await host.uploadAttachment(file, controller.signal);
+      if (epoch !== draftEpoch.current || controller.signal.aborted || fileUploads.current.get(id) !== controller) return;
+      updateFiles(draftFiles.current.map(item => item.id === id ? { ...item, ...uploaded, status: "ready" } : item));
+    } catch (cause) {
+      if (epoch === draftEpoch.current && !controller.signal.aborted) updateFiles(draftFiles.current.map(item => item.id === id ? { ...item, status: "error", error: cause instanceof Error ? cause.message : "上传失败，请重试" } : item));
+    } finally { if (fileUploads.current.get(id) === controller) fileUploads.current.delete(id); }
+  };
+  const removeFile = (id: string): void => {
+    fileUploads.current.get(id)?.abort(); fileUploads.current.delete(id); fileSources.current.delete(id);
+    updateFiles(draftFiles.current.filter(item => item.id !== id));
+  };
+  const addAttachments = async (selected: File[]): Promise<void> => {
+    if (!web || !selected.length || pendingDraftRequest.current !== undefined) return;
+    const pictures: File[] = [], documents: {id:string;file:File}[] = [], rejected: string[] = [];
+    for (const file of selected) {
+      if (file.webkitRelativePath) { rejected.push("文件夹请从左侧文件面板上传"); continue; }
+      if (["image/png", "image/jpeg", "image/webp"].includes(file.type)) { pictures.push(file); continue; }
+      if (draftFiles.current.length >= 8) { rejected.push("每条消息最多添加 8 个文件"); continue; }
+      if (!host.uploadAttachment) { rejected.push("当前宿主尚不支持文件附件"); continue; }
+      if (!file.size || file.size > 64 * 1024 * 1024) { rejected.push(file.name + "：文件须非空且不超过 64 MiB"); continue; }
+      if (draftFiles.current.reduce((sum,item) => sum + item.size, 0) + file.size > 128 * 1024 * 1024) { rejected.push("本条消息的文件附件总大小不能超过 128 MiB"); continue; }
+      const id = "file-" + (++fileSequence.current); fileSources.current.set(id, file);
+      updateFiles([...draftFiles.current, { id, name: file.name, size: file.size, status: "uploading" }]); documents.push({id,file});
+    }
+    if (rejected.length) setError([...new Set(rejected)].join("；"));
+    if (pictures.length) void addImages(pictures);
+    for (const {id} of documents) { if (fileSources.current.has(id)) await uploadFile(id); }
+  };
+  useEffect(() => {
+    if (!web) return;
+    const preventNavigation = (event: DragEvent): void => { if (Array.from(event.dataTransfer?.types ?? []).includes("Files")) event.preventDefault(); };
+    const resetDrag = (): void => { dragDepth.current = 0; setDragging(false); };
+    window.addEventListener("dragover", preventNavigation); window.addEventListener("drop", preventNavigation);
+    window.addEventListener("drop", resetDrag); window.addEventListener("dragend", resetDrag); window.addEventListener("blur", resetDrag);
+    return () => { window.removeEventListener("dragover", preventNavigation); window.removeEventListener("drop", preventNavigation); window.removeEventListener("drop", resetDrag); window.removeEventListener("dragend", resetDrag); window.removeEventListener("blur", resetDrag); };
+  }, [web]);
   useEffect(() => {
     if (!web) return;
     const attach = (event: Event): void => {
       const detail = (event as CustomEvent<{host?:unknown;file?:unknown}>).detail;
-      if (detail?.host === host && detail.file instanceof File) void addImages([detail.file]);
+      if (detail?.host === host && detail.file instanceof File) void addAttachments([detail.file]);
     };
     const accepted = (event: Event): void => {
       const detail = (event as CustomEvent<{host?:unknown;draftRequest?:number}>).detail;
       if (detail?.host !== host || detail.draftRequest !== pendingDraftRequest.current) return;
-      if (pendingImageSend.current) { clearImageDraft(); setInputValue(""); }
-      setSending(false);
+      clearImageDraft(); setInputValue(""); setSending(false);
     };
     const changing = (event: Event): void => {
       const detail = (event as CustomEvent<{host?:unknown;preserveDraft?:boolean}>).detail;
@@ -206,22 +260,38 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
   }, [web, host]);
 
   const send = (): void => {
-    const text = inputValue.trim() || (web && images.length ? "请分析所附图片。" : "");
-    if (!text || readingImages || scanning || sending || loading || status === "starting" || status === "stopping") return;
+    const raw = inputValue.trim() || (web && images.length ? "请分析所附图片。" : "");
+    if ((!raw && !files.length) || readingImages || files.some(file => file.status !== "ready") || scanning || sending || loading || status === "starting" || status === "stopping") return;
+    let text: string;
+    try { text = attachmentMessage(raw, draftFiles.current); if (text.length > 20000) throw new Error("消息与附件引用过长，请缩短文字后发送"); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "附件尚未就绪"); return; }
     if (!member) { setSettingsOpen(true); return; }
     followScroll.current = true;
     setSending(true);
     setError(undefined);
-    pendingImageSend.current = web && images.length > 0;
+    pendingImageSend.current = web && (images.length > 0 || files.length > 0);
     const draftRequest = ++sendSequence.current; pendingDraftRequest.current = draftRequest;
     vscode.postMessage({ type: "chat/send", text, ...(web ? { images, draftRequest } : {}) });
   };
 
   return (
-    <div className="logos-shell flex h-screen w-full flex-col overflow-hidden border-r border-[#262626] font-sans text-[#e5e7eb]" onClick={(event) => {
+    <div className="logos-shell flex h-screen w-full flex-col overflow-hidden border-r border-[#262626] font-sans text-[#e5e7eb]"
+      onDragEnter={event => { if (web && Array.from(event.dataTransfer.types).includes("Files")) { event.preventDefault(); dragDepth.current++; setDragging(true); } }}
+      onDragOver={event => { if (web && Array.from(event.dataTransfer.types).includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending || loading ? "none" : "copy"; } }}
+      onDragLeave={event => { if (web && Array.from(event.dataTransfer.types).includes("Files")) { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); } }}
+      onDrop={event => {
+        if (!web || !Array.from(event.dataTransfer.types).includes("Files")) return;
+        event.preventDefault(); event.stopPropagation(); dragDepth.current = 0; setDragging(false);
+        if (sending || loading) { setError("请等待当前提交完成后再添加附件"); return; }
+        const items = Array.from(event.dataTransfer.items);
+        if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) { setError("暂不支持将文件夹拖入消息，请使用左侧的文件夹上传"); return; }
+        void addAttachments(Array.from(event.dataTransfer.files));
+      }}
+      onClick={(event) => {
       const anchor = (event.target as Element).closest?.(".markdown-content a");
       if (anchor) { event.preventDefault(); const href = anchor.getAttribute("href"); if (href) vscode.postMessage({ type: "link/open", href }); }
     }}>
+      {web && dragging ? <div className="logos-drop-overlay" role="status"><div><strong>{sending || loading ? "请等待当前提交完成" : "松开即可添加附件"}</strong><span>图片可预览编辑，文档和模型文件自动上传并引用</span></div></div> : null}
       <header className="z-20 flex h-9 shrink-0 items-center justify-between border-b border-[#262626] bg-[#131313] px-3">
         <div className="flex min-w-0 items-center"><img className="h-7 w-auto max-w-[180px] object-contain object-left" src={fullLogo} alt="LOGOS Aircraft Design and Simulation Agent" /></div>
         <div className="history-menu-wrap relative flex items-center gap-2">
@@ -242,8 +312,8 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
 
       <footer hidden={settingsOpen} className="control-footer shrink-0 space-y-2 border-t border-[#262626] bg-[#131313] px-0 py-2">
         <button type="button" className="px-2.5 text-[11px] text-[#9ca3af]" onClick={() => web ? host.postMessage({ type: "identity/load" }) : setSettingsOpen(true)}>使用者：{member?.name ?? "添加或选择姓名"}</button>
-        <div className="relative rounded-lg border border-[#2b2b2b] bg-[#1a1a1a] transition-all focus-within:border-sky-500/70 focus-within:ring-1 focus-within:ring-sky-500/30"><textarea onPaste={event => { if (!web || sending || readingImages) return; const files = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => file !== null); if (files.length) { event.preventDefault(); void addImages(files); } }} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }} placeholder="输入设计问题或仿真需求…" rows={2} className="w-full resize-none bg-transparent px-2.5 py-2 font-sans text-xs text-white outline-none placeholder-[#555]" aria-label="Message LOGOS" /></div>
-        {web ? <ImageAttachments images={images} disabled={sending || readingImages} onChange={setImages} onFiles={files => void addImages(files)} /> : null}
+        <div className="relative rounded-lg border border-[#2b2b2b] bg-[#1a1a1a] transition-all focus-within:border-sky-500/70 focus-within:ring-1 focus-within:ring-sky-500/30"><textarea onPaste={event => { if (!web || sending || readingImages) return; const files = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => file !== null); if (files.length) { event.preventDefault(); void addAttachments(files); } }} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }} placeholder="输入设计问题或仿真需求…" rows={2} className="w-full resize-none bg-transparent px-2.5 py-2 font-sans text-xs text-white outline-none placeholder-[#555]" aria-label="Message LOGOS" /></div>
+        {web ? <ImageAttachments images={images} files={files} disabled={sending || loading} onChange={value => { draftImages.current = value; setImages(value); }} onFiles={selected => void addAttachments(selected)} onRemoveFile={removeFile} onRetryFile={id => void uploadFile(id)} onPreviewFile={path => host.postMessage({ type: "link/open", href: path })} /> : null}
         {error ? <p role="alert">{error}</p> : null}
         <div className="control-dock flex items-center justify-between gap-2"><div className="control-meta flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <div className="control-picker relative min-w-0 max-w-full"><PickerButton label={runtimeConfig.activeModel?.name || runtimeConfig.activeModel?.id || "选择模型"} icon={<Cpu className="h-3 w-3 shrink-0 text-sky-400" />} open={modelOpen} disabled={busy} onClick={() => { setModelOpen((open) => !open); setThinkingOpen(false); }} />{modelOpen ? <div className="absolute bottom-8 left-0 z-50 max-h-72 w-56 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-[#2e2e32] bg-[#1c1c1e] py-1 font-mono text-[11px] shadow-2xl">{runtimeConfig.models.length === 0
@@ -254,7 +324,7 @@ export function App({ host = getHostBridge(), web = false }: { host?: HostBridge
             </Fragment>)}</div> : null}</div>
           <div className="control-picker relative min-w-0 max-w-full"><PickerButton label={thinkingLabel} icon={<BrainCircuit className="h-3 w-3 shrink-0 text-sky-400" />} open={thinkingOpen} disabled={busy || runtimeConfig.thinkingLevels.length === 0} onClick={() => { setThinkingOpen((open) => !open); setModelOpen(false); }} />{thinkingOpen ? <div className="absolute bottom-8 left-0 z-50 w-36 max-w-[calc(100vw-16px)] rounded-lg border border-[#2e2e32] bg-[#1c1c1e] py-1 font-mono text-[11px] shadow-2xl">{runtimeConfig.thinkingLevels.map((level) => <button type="button" key={level} className={`flex w-full items-center justify-between px-2.5 py-1.5 text-left hover:bg-[#2a2a2e] ${level === runtimeConfig.thinkingLevel ? "bg-[#222226] font-bold text-sky-400" : "text-[#a1a1aa]"}`} onClick={() => { vscode.postMessage({ type: "thinking/select", level }); setThinkingOpen(false); }}>{formatThinking(level)}{level === runtimeConfig.thinkingLevel ? <CheckCircle2 className="h-3 w-3" /> : null}</button>)}</div> : null}</div>
           <div className="control-context flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[#737373]"><span>Context:</span><span className="min-w-0 truncate font-semibold text-[#a1a1aa]">{formatContext(runtimeConfig.contextUsage)}</span><div className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-[#262626]"><div className="h-full rounded-full bg-sky-400 transition-all duration-500" style={{ width: `${clampPercent(runtimeConfig.contextUsage?.percent)}%` }} /></div><span className="shrink-0 text-[9px] text-[#636366]">{formatPercent(runtimeConfig.contextUsage?.percent)}</span></div>
-        </div><button type="button" onClick={(inputValue.trim() || images.length) ? send : () => vscode.postMessage({ type: "chat/abort" })} disabled={readingImages || scanning || sending || loading || status === "starting" || status === "stopping" || (!inputValue.trim() && !images.length && !running)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sky-500 font-bold text-black shadow-[0_0_10px_rgba(56,189,248,0.3)] transition-all hover:bg-sky-400 active:scale-95" title={(inputValue.trim() || images.length) ? "Send" : running ? "Stop" : "Send"} aria-label={(inputValue.trim() || images.length) ? "Send" : running ? "Stop" : "Send"}>{running && !inputValue.trim() && !images.length ? <span className="text-sm">■</span> : <ArrowUp className="h-4 w-4 stroke-[2.5]" />}</button></div>
+        </div><button type="button" onClick={(inputValue.trim() || images.length || files.length) ? send : () => vscode.postMessage({ type: "chat/abort" })} disabled={readingImages || files.some(file => file.status !== "ready") || scanning || sending || loading || status === "starting" || status === "stopping" || (!inputValue.trim() && !images.length && !files.length && !running)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sky-500 font-bold text-black shadow-[0_0_10px_rgba(56,189,248,0.3)] transition-all hover:bg-sky-400 active:scale-95" title={(inputValue.trim() || images.length || files.length) ? "Send" : running ? "Stop" : "Send"} aria-label={(inputValue.trim() || images.length || files.length) ? "Send" : running ? "Stop" : "Send"}>{running && !inputValue.trim() && !images.length && !files.length ? <span className="text-sm">■</span> : <ArrowUp className="h-4 w-4 stroke-[2.5]" />}</button></div>
       </footer>
     </div>
   );

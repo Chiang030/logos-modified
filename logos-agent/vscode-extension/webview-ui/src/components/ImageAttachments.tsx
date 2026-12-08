@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type PointerEvent } from "react";
+import { Paperclip, FileText, LoaderCircle, X } from "lucide-react";
+import type { DraftFile } from "./attachment-draft";
 import "./ImageAttachments.css";
 
 export interface DraftImage { type: "image"; data: string; mimeType: string; }
@@ -12,9 +14,16 @@ export async function readImageFile(file: File): Promise<DraftImage> {
 function loadImage(image: DraftImage): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => { const node = new Image(); node.onload = () => resolve(node); node.onerror = () => reject(new Error("无法解码图片")); node.src = `data:${image.mimeType};base64,${image.data}`; });
 }
-export function ImageAttachments({ images, disabled, onChange, onFiles }: { images: DraftImage[]; disabled: boolean; onChange: (images: DraftImage[]) => void; onFiles: (files: File[]) => void }): ReactElement {
+export function ImageAttachments({ images, files, disabled, onChange, onFiles, onRemoveFile, onRetryFile, onPreviewFile }: { images: DraftImage[]; files: DraftFile[]; disabled: boolean; onChange: (images: DraftImage[]) => void; onFiles: (files: File[]) => void; onRemoveFile: (id: string) => void; onRetryFile: (id: string) => void; onPreviewFile: (path: string) => void }): ReactElement {
   const [editing, setEditing] = useState<number>();
-  return <div className="logos-images"><label><input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={disabled} onChange={event => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />添加视觉附件</label><small>Ctrl+V 粘贴图片 · 发送给模型看图；文件面板“上传”仅保存项目文件。</small><div className="logos-image-list">{images.map((image, index) => <div key={index}><img src={`data:${image.mimeType};base64,${image.data}`} alt={`待发送图片 ${index + 1}`} /><button disabled={disabled} onClick={() => setEditing(index)} type="button">编辑</button><button disabled={disabled} onClick={() => onChange(images.filter((_, i) => i !== index))} type="button" aria-label={`移除图片 ${index + 1}`}>移除</button></div>)}</div>{editing !== undefined && images[editing] ? <ImageEditor image={images[editing]} onCancel={() => setEditing(undefined)} onSave={image => { onChange(images.map((old, index) => index === editing ? image : old)); setEditing(undefined); }} /> : null}</div>;
+  const picker = useRef<HTMLInputElement>(null);
+  return <div className="logos-images">
+    <div className="logos-attachment-toolbar"><button type="button" className="logos-attach-button" disabled={disabled} onClick={() => picker.current?.click()}><Paperclip size={14} />添加附件</button><span>拖文件到聊天区，或 Ctrl+V 粘贴图片</span><input hidden ref={picker} aria-label="选择附件" type="file" multiple disabled={disabled} onChange={event => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} /></div>
+    <div className="logos-image-list">{images.map((image, index) => <div className="logos-image-card" key={index}><img src={`data:${image.mimeType};base64,${image.data}`} alt={`待发送图片 ${index + 1}`} /><div><button disabled={disabled} onClick={() => setEditing(index)} type="button">编辑</button><button disabled={disabled} onClick={() => onChange(images.filter((_, i) => i !== index))} type="button" aria-label={`移除图片 ${index + 1}`}><X size={12} />移除</button></div></div>)}</div>
+    <div className="logos-file-list">{files.map(file => <div key={file.id} className={`logos-file-card logos-file-${file.status}`}><span aria-hidden="true">{file.status === "uploading" ? <LoaderCircle size={18} className="logos-upload-spinner" /> : <FileText size={18} />}</span><div>{file.status === "ready" && file.path ? <button className="logos-file-open" type="button" title={/\.(step|stp)$/i.test(file.name) ? "打开 STEP 三维预览" : "打开文件预览"} aria-label={`预览附件 ${file.name}`} onClick={() => onPreviewFile(file.path!)}>{file.name}</button> : <strong title={file.name}>{file.name}</strong>}<small role={file.status === "error" ? "alert" : "status"}>{file.status === "uploading" ? "正在上传…" : file.status === "error" ? file.error : /\.(step|stp)$/i.test(file.name) ? "已就绪 · 点击文件名查看 3D" : "已就绪 · 发送时引用项目文件"}</small></div>{file.status === "error" ? <button disabled={disabled} type="button" onClick={() => onRetryFile(file.id)}>重试</button> : null}<button disabled={disabled} type="button" onClick={() => onRemoveFile(file.id)} aria-label={`移除附件 ${file.name}`}><X size={14} /></button></div>)}</div>
+    {files.length ? <small className="logos-attachment-note">移除只取消本次引用，已上传文件仍保留在项目中。</small> : null}
+    {editing !== undefined && images[editing] ? <ImageEditor image={images[editing]} onCancel={() => setEditing(undefined)} onSave={image => { onChange(images.map((old, index) => index === editing ? image : old)); setEditing(undefined); }} /> : null}
+  </div>;
 }
 function ImageEditor({ image, onCancel, onSave }: { image: DraftImage; onCancel: () => void; onSave: (image: DraftImage) => void }): ReactElement {
   const canvas = useRef<HTMLCanvasElement>(null);

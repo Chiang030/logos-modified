@@ -15,6 +15,7 @@ The platform drives conversation and task execution on an open-source coding-age
 ## Contents
 
 - [Usage](#usage)
+- [Web workspace](#web-workspace)
 - [Repository layout](#repository-layout)
 - [Integrated software](#integrated-software)
 - [Tool surface](#tool-surface)
@@ -54,7 +55,43 @@ Quick start (from the [plugin manual PPT](docs/manual/LOGOS仿真助手智能体
 
 > **Note**: v0.1.7 and earlier have no updater inside — install v0.2.0 manually once. From v0.2.0 on, the extension silently checks for updates on startup (at most once every 24 hours), and **LOGOS: Check for Updates** offers a manual check with one-click upgrade (the private feed needs GitHub authorization; see the extension README). The extension has only been lightly tested; most known issues are permission-related — please report bugs. Builds up to v0.2.2 bundle a Windows-only Node runtime and fail on Linux SSH remotes — use Option 1 there; v0.3.0 ships Linux builds and the updater picks the asset for the running platform automatically.
 
+### Option 3: Browser workspace
+
+No extension is required. Sign in at the URL supplied by your administrator to manage projects, talk to the agent, and inspect engineering results in one page. See [Web workspace](#web-workspace) below.
+
 ---
+
+## Web workspace
+
+LOGOS Web combines **project files, agent conversations, and engineering artifact previews** in one browser workspace. No VS Code extension is required: open the administrator-provided URL, sign in with an enterprise Feishu/Lark account, and select or create a personal project. Engineering tools run on the server, not automatically on the browser user's computer.
+
+| Area | Capabilities |
+|---|---|
+| Project explorer | Create/switch projects; browse files, studies and saved conversations; upload files or folders |
+| Agent conversation | Submit natural-language design/simulation tasks, follow tool activity and diagnostics, and choose administrator-enabled models/thinking levels |
+| Attachments | One attachment picker plus drag-and-drop and pasted images; crop/rotate/annotate images, or upload other files and reference their project paths in the message |
+| Preview pane | Read text, images and PDFs; play supported audio/video; preview 3D models; download originals and copy relative paths |
+| 3D viewer | Orbit, zoom, pan and reset STL, OBJ, PLY, GLB and glTF; opening STEP/STP automatically creates a read-only preview without modifying source geometry |
+| Feedback and examples | Submit issues/requests; inspect reporters, resolutions and deployment status in maintenance history; view usage/contribution rankings; import private example copies from the top-right examples button or the home page |
+| Administration | Manage model connections/account authorization, inspect per-user model usage and review feedback |
+
+### Quick start
+
+1. Open your deployment URL and sign in; private deployments may require the designated VPN.
+2. Select **Open folder / Create project**, or import a [validated example](#validated-examples) using the top-right **标准算例** button, available both on the home page and inside a project.
+3. Add or drop attachments, describe the task, and send. Images are actual vision input only for capable models; ordinary files are project-path references that the agent must read with tools.
+4. Click a project file or a ready attachment to inspect it on the right. STEP/STP preview does not require manually exporting STL. Failed conversion remains explicit and does not remove the original download.
+5. Use the feedback entry to report reproduction steps, expected behavior, or feature requests. Personal feedback stays separate from maintenance history, which records reporters (blank when unknown), resolved/partial/verification states and deployment status. Historical maintenance entries do not count toward contribution rankings.
+
+### Boundaries and deployment
+
+- Projects, files, conversations and metering are organized by login identity, but tasks execute as a shared server account. This is **not OS-level multi-tenant isolation for untrusted users**.
+- A discovered executable, a finished reply, a launched solver and an accepted engineering result are different states. Vision, solver dependencies and valid licenses must be available independently.
+- STEP preview needs existing Gmsh and Linux `prlimit`; the current input limit is 32 MiB with a 60-second conversion timeout. It is geometry display, not CAD editing or manufacturing validation. Media playback depends on browser codec support.
+- A message supports up to eight ordinary files, 64 MiB each and 128 MiB combined; vision input supports up to four images, 4 MiB each and 8 MiB combined. Removing an attachment only removes its draft reference, not an already-uploaded project file. See [web development](logos-agent/web/docs/development.md) for complete limits and verification scope.
+- Deploy on Linux with Node.js ≥22.19; HTTP and task-worker services run separately. Follow [web installation](logos-agent/web/docs/install.md) and [private VPN setup](logos-agent/web/docs/netbird.md). Never commit live credentials, user sessions or private backups.
+
+Features depend on the deployed revision; older packages or browser assets may not include the latest attachment and STEP interactions.
 
 ## Repository layout
 
@@ -75,6 +112,8 @@ logos-server/
 │   │   ├── kicad-mcp-server/# KiCad MCP server source fork (patch list in NOTICE)
 │   │   ├── blender-mcp/     # blender MCP launcher + registration script
 │   │   └── setup.py         # one-shot .venv creation and installs
+│   ├── web/                 # browser UI, HTTP service, task worker and tests
+│   ├── examples/validated-demos/ # separate structural, CFD and KiCad examples
 │   ├── docs/                # builtin-skills.md / simulation-tool.md / wordmark-design.md
 │   └── deploy/              # launcher copies for distribution packaging
 ├── docs/                    # ops notes, e.g. ansys-261-connection-issues.md

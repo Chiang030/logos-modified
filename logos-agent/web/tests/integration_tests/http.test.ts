@@ -133,7 +133,15 @@ test("authenticated file/project workflow enforces users, CSRF and unavailable e
     assert.equal((await request("/api/cancel", b, { run: run.id })).status, 404);
     assert.equal((await request("/api/cancel", a, { run: run.id })).status, 200);
     assert.equal((await (await request("/api/runs?session=" + session.id)).json()).runs[0].status, "cancelled");
-    assert.equal((await request("/api/admin/usage.csv", administrator)).status, 200);
+    const counting = new Jobs(store);
+    counting.event(run.id, { type: "tool/started", tool: { id: "pcb-check", name: "mcp__kicad__run_drc", args: {} } });
+    counting.event(run.id, { type: "tool/completed", tool: { id: "pcb-check", name: "mcp__kicad__run_drc", args: {}, status: "error" } });
+    const usageReport = await (await request("/api/admin/usage", administrator)).json();
+    assert.equal(usageReport.rows.find((row: { owner: string }) => row.owner === alice.id).circuitCalls, 1);
+    assert.equal((await (await request("/api/admin/usage?user=" + bob.id, administrator)).json()).rows.length, 0);
+    const usageCsv = await request("/api/admin/usage.csv", administrator);
+    assert.equal(usageCsv.status, 200);
+    assert.match(await usageCsv.text(), /"structureCalls","fluidCalls","circuitCalls","unclassifiedToolCalls"/);
     await request("/api/logout", a, {});
     assert.equal((await request("/api/projects", a)).status, 401);
     const loggedOut = await request("/api/bootstrap");

@@ -5,6 +5,7 @@ export class Events {
   failed=false;settled=false;private sequence=0;private assistant?:string;private tools=new Map<string,Record<string,unknown>>();
   private readonly jobs:Jobs;private readonly run:Run;
   constructor(jobs:Jobs,run:Run){this.jobs=jobs;this.run=run;}
+  warning(message:string):void{this.emit({type:"runtime/warning",message});}
   record(record:Record<string,unknown>):void{
     const message=obj(record.message),type=record.type;
     if(type==="agent_start")this.emit({type:"runtime/status",status:"running"});

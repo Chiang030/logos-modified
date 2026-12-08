@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Store, User } from "./store.ts";
 import { HttpError } from "./errors.ts";
 import { body, json } from "./http.ts";
+import { FeedbackUpdates } from "./feedback-updates.ts";
+import { FeedbackChanges } from "./feedback-changes.ts";
 
 export type FeedbackStatus = "pending" | "accepted" | "resolved" | "duplicate" | "rejected";
 export interface FeedbackItem { id: string; owner: string; kind: "bug" | "feature"; title: string; description: string; project: string | null; session: string | null; status: FeedbackStatus; note: string; created: number; updated: number; }
@@ -25,8 +27,11 @@ function administrator(user: User): void { if (!user.admin) throw new HttpError(
 /** Owns only feedback tables. Construct after Jobs and Meter initialize their tables. */
 export class Feedback {
   readonly store: Store;
+  readonly updates: FeedbackUpdates;
+  readonly changes: FeedbackChanges;
   constructor(store: Store) {
     this.store = store;
+    this.updates = new FeedbackUpdates(store.db);
     store.db.exec(`CREATE TABLE IF NOT EXISTS feedback(
       id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK(kind IN ('bug','feature')),
       title TEXT NOT NULL, description TEXT NOT NULL, project TEXT, session TEXT,
@@ -37,6 +42,7 @@ export class Feedback {
       CREATE INDEX IF NOT EXISTS feedback_status_created ON feedback(status,created);
       CREATE TABLE IF NOT EXISTS feedback_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, feedback TEXT NOT NULL REFERENCES feedback(id),
         reviewer TEXT NOT NULL REFERENCES users(id), status TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL);`);
+    this.changes = new FeedbackChanges(store.db);
   }
   submit(user: User, input: Record<string, unknown>, now = Date.now()): FeedbackItem {
     if (input.kind !== "bug" && input.kind !== "feature") throw new HttpError(400, "请选择问题或需求");
@@ -58,6 +64,7 @@ export class Feedback {
       const item: FeedbackItem = { id: randomUUID(), owner: user.id, kind: input.kind, title, description, project, session, status: "pending", note: "", created: now, updated: now };
       this.store.db.prepare("INSERT INTO feedback(id,owner,kind,title,description,project,session,status,note,created,updated,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(item.id, item.owner, item.kind, title, description, project, session, item.status, "", now, now, fingerprint);
+      if (process.env.LOGOS_FEEDBACK_RELEASE_OWNER) this.changes.queue(item.id, now);
       this.store.db.exec("COMMIT"); return item;
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error; }
   }
@@ -66,7 +73,8 @@ export class Feedback {
     const limit = integer(query.get("limit"), 20, 100, 1), offset = integer(query.get("offset"), 0, 100000);
     const status = query.get("status") ?? "";
     if (status && !statuses.includes(status)) throw new HttpError(400, "反馈状态无效");
-    const rows = this.store.db.prepare(`SELECT id,owner,kind,title,description,project,session,status,note,created,updated FROM feedback
+    const rows = this.store.db.prepare(`SELECT id,owner,kind,title,description,project,session,status,note,created,updated,
+      (SELECT state FROM feedback_changes WHERE feedback=feedback.id) AS changeState FROM feedback
       WHERE (?=1 OR owner=?) AND (?='' OR status=?) ORDER BY created DESC,id DESC LIMIT ? OFFSET ?`)
       .all(Number(admin), user.id, status, status, limit + 1, offset) as unknown as FeedbackItem[];
     return { items: rows.slice(0, limit), limit, offset, hasMore: rows.length > limit };
@@ -104,6 +112,13 @@ export class Feedback {
 /** Call ONLY after createHandler's authentication and Origin/CSRF checks. */
 export async function feedbackRoute(resource: Feedback, user: User, url: URL, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
   const path = url.pathname;
+  const change = /^\/api\/feedback\/([^/]+)\/change$/.exec(path);
+  if (change && req.method === "GET") { json(res, resource.changes.get(user,change[1])); return true; }
+  if (change && req.method === "POST") {
+    resource.changes.decide(user,change[1],await body(req));
+    json(res,resource.changes.get(user,change[1])); return true;
+  }
+  if (path === "/api/feedback/updates" && req.method === "GET") { json(res, resource.updates.list(url.searchParams)); return true; }
   if (path === "/api/leaderboards" && req.method === "GET") { json(res, resource.leaderboards()); return true; }
   if (path === "/api/feedback" && req.method === "GET") { json(res, resource.list(user, url.searchParams)); return true; }
   if (path === "/api/feedback" && req.method === "POST") { json(res, { item: resource.submit(user, await body(req)) }, 201); return true; }

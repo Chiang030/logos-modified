@@ -43,7 +43,6 @@ export default async function verifyFeedbackCad(page, origin, fixture, screensho
   await page.getByRole('button',{name:'关闭反馈'}).click();
   await page.getByRole('button',{name:'创建个人示例项目',exact:true}).click();
   await page.locator('.file-list').getByRole('button',{name:'电路板.step',exact:false}).click();
-  await page.getByRole('button',{name:'生成 3D 预览',exact:true}).click();
   await page.waitForFunction(()=>{const button=document.querySelector('.model-actions button'); return button && !button.disabled;});
   const download = page.waitForEvent('download');
   await page.getByRole('button',{name:'下载原文件',exact:true}).click();

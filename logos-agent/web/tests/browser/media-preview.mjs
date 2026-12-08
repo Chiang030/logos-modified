@@ -43,7 +43,7 @@ export default async function verifyMediaPreview(page, origin, screenshotPath) {
   let retry = false;
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url());
-    if (route.request().method() !== "GET") mutations.push(url.pathname);
+    if (route.request().method() !== "GET" && url.pathname !== "/api/cad-preview") mutations.push(url.pathname);
     let data = {};
     if (url.pathname === "/api/bootstrap") data = { user: { id: "media-fixture", name: "Media Test", admin: false }, csrf: "fixture", previewEnabled: false, version: "0.3.15", executionReady: true };
     else if (url.pathname === "/api/projects") data = { projects: [{ id: "media-project", name: "Media Project", directory: "media" }] };
@@ -53,6 +53,7 @@ export default async function verifyMediaPreview(page, origin, screenshotPath) {
     else if (url.pathname === "/api/runs") data = { runs: [], ready: true };
     else if (url.pathname === "/api/events") data = { events: [] };
     else if (url.pathname === "/api/preview") { previews.push(url.searchParams.get("path")); data = { text: "text still works", truncated: false }; }
+    else if (url.pathname === "/api/cad-preview") { await route.fulfill({ contentType: "model/stl", body: Buffer.from(stl) }); return; }
     else if (url.pathname === "/api/file") {
       const path = url.searchParams.get("path"); reads.push({ path, project: url.searchParams.get("project") });
       const content = path === "broken.stl" && retry ? Buffer.from(stl) : files.get(path);
@@ -94,7 +95,7 @@ export default async function verifyMediaPreview(page, origin, screenshotPath) {
     retry = true; await page.getByRole("button", { name: "重试", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector(".model-actions button")?.disabled);
     await page.getByRole("button", { name: "关闭文件预览", exact: true }).click(); check(await page.locator("canvas").count() === 0, "Canvas persists after closing");
-    await open("part.step"); await page.getByRole("button", { name: "生成 3D 预览", exact: true }).waitFor();
+    await open("part.step"); await page.waitForFunction(() => { const reset = document.querySelector(".model-actions button"); return reset && !reset.disabled; });
     check(previews.length === 0, "Binary media was sent to text preview");
     await open("notes.txt"); await page.getByText("text still works", { exact: true }).waitFor();
     check(reads.every(read => read.project === "media-project"), "A resource lost its project scope");

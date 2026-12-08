@@ -31,7 +31,7 @@ test("feedback HTTP contract authenticates, enforces CSRF/admin, bounds lists an
     async function request(path: string, identity = a, data?: unknown, method = data === undefined ? "GET" : "POST") {
       return fetch(origin + path, { method, headers: { Cookie: "logos_session=" + identity.token, Origin: origin, "X-CSRF-Token": identity.csrf, "Content-Type": "application/json" }, body: data === undefined ? undefined : JSON.stringify(data) });
     }
-    for (const path of ["/api/feedback", "/api/leaderboards", "/api/admin/feedback"]) assert.equal((await fetch(origin + path)).status, 401);
+    for (const path of ["/api/feedback", "/api/feedback/updates", "/api/leaderboards", "/api/admin/feedback"]) assert.equal((await fetch(origin + path)).status, 401);
     assert.equal((await request("/api/feedback", { ...a, csrf: "bad" }, { kind: "bug", title: "t", description: "d" })).status, 403);
     assert.equal((await request("/api/admin/feedback", b)).status, 403);
     const project = store.createProject(alice.id, "secret", "private"), session = store.createSession(alice.id, project.id);
@@ -46,6 +46,12 @@ test("feedback HTTP contract authenticates, enforces CSRF/admin, bounds lists an
     assert.equal((await (await request("/api/feedback")).json()).items[0].note, "确认有效");
     const boardResponse = await request("/api/leaderboards"); assert.equal(boardResponse.headers.get("cache-control"), "no-store");
     const board = await boardResponse.json(); assert.deepEqual(board.feedback, [{ name: "甲", count: 1 }]); assert.deepEqual(board.usage, []);
+    feedback.updates.import([{id:"historical-update",kind:"bug",title:"历史记录",description:"维护补录",reporters:["甲","乙"],status:"resolved",deployment:"deployed",occurred:null}], "test maintenance");
+    const history = await (await request("/api/feedback/updates", b)).json();
+    assert.equal(history.items.length,1); assert.deepEqual(history.items[0].reporters,["甲","乙"]);
+    assert.deepEqual((await (await request("/api/leaderboards")).json()).feedback,board.feedback);
+    assert.equal((await request("/api/feedback/updates", c, {status:"resolved"})).status,404);
+    assert.equal((await (await request("/api/feedback", b)).json()).items.length,0);
     assert.equal((await request("/api/feedback", a, { kind: "feature", title: "增加导出", description: "需要导出结果" })).status, 409);
     assert.equal((await request("/api/feedback", a, { kind: "feature", title: "x", description: "a".repeat(70000) })).status, 413);
     const malformed = await fetch(origin + "/api/feedback", { method: "POST", headers: { Cookie: "logos_session=" + a.token, Origin: origin, "X-CSRF-Token": a.csrf }, body: "{" }); assert.equal(malformed.status, 400);

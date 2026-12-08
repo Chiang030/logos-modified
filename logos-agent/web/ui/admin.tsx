@@ -2,12 +2,12 @@ import { useEffect,useState,type ReactElement } from "react";
 import { api } from "./api";
 import { OpenAiLogin } from "./openai";
 interface Connection {id?:string;name:string;baseUrl:string;protocol:string;models:string[];visionModels?:string[];enabled:boolean;contextWindow:number;maxTokens:number;reasoning:boolean;version?:number;hasKey?:boolean;authType?:"api-key"|"openai-chatgpt";}
-interface UsageRow {owner:string;name:string;connection_name:string;model:string;calls:number;failures:number;unknown:number;input:number;output:number;cacheRead:number;cacheWrite:number;total:number;}
+interface UsageRow {owner:string;name:string;connection_name:string;model:string;calls:number;failures:number;unknown:number;input:number;output:number;cacheRead:number;cacheWrite:number;total:number;structureCalls:number|null;fluidCalls:number|null;circuitCalls:number|null;unclassifiedToolCalls:number;}
 interface RequestRow {id:string;name:string;model:string;run:string;created:number;status:string;known:number;total:number;}
-interface Report {rows:UsageRow[];requests:RequestRow[];users:{id:string;name:string}[];}
+interface Report {rows:UsageRow[];requests:RequestRow[];users:{id:string;name:string}[];toolUsageNote?:string;}
 const empty=():Connection=>({name:"",baseUrl:"",protocol:"openai-completions",models:[],enabled:true,contextWindow:128000,maxTokens:8192,reasoning:false,authType:"api-key"});
 const today=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-const number=(n:number)=>n.toLocaleString("zh-CN");
+const number=(n:number|null|undefined)=>n===null||n===undefined?"未知":n.toLocaleString("zh-CN");
 export function AdminPanel({close}:{close:()=>void}):ReactElement {
   const [tab,setTab]=useState("models"),[connections,setConnections]=useState<Connection[]>([]),[entry,setEntry]=useState<Connection>(empty);
   const [key,setKey]=useState(""),[modelText,setModelText]=useState(""),[visionText,setVisionText]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -53,7 +53,8 @@ export function AdminPanel({close}:{close:()=>void}):ReactElement {
           <label>用户<select value={user} onChange={e=>setUser(e.target.value)}><option value="">全部用户</option>{report?.users.map(u=><option value={u.id} key={u.id}>{u.name}</option>)}</select></label><label>模型<input value={model} onChange={e=>setModel(e.target.value)} placeholder="全部模型" /></label>
           <button className="primary" disabled={busy} onClick={()=>void usage()}>查询</button><a className="admin-export" href={"/api/admin/usage.csv?"+parameters()}>导出 CSV</a></div>
         <p className="usage-note">日期按北京时间。输入包含缓存 tokens，缓存列是其中的分类，不再重复加入总量；缺失上游用量的请求单独标为未知。</p>
-        <div className="usage-table"><table><thead><tr>{["用户","连接 / 模型","请求","失败 / 中断","未知用量","输入","输出","缓存读取","缓存写入","总 tokens"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{report?.rows.map((r,i)=><tr key={i}><td>{r.name}</td><td>{r.connection_name}<small>{r.model}</small></td>{[r.calls,r.failures,r.unknown,r.input,r.output,r.cacheRead,r.cacheWrite,r.total].map((n,j)=><td key={j}>{number(n)}</td>)}</tr>)}</tbody></table>{!report?.rows.length?<p className="empty-note">此时间范围暂无模型用量。</p>:null}</div>
+        <p className="usage-note">{report?.toolUsageNote ?? "仿真/电路板列为已识别的工具调用次数，不等于成功求解次数；未知历史记录不会显示为零。"}</p>
+        <div className="usage-table"><table><thead><tr>{["用户","连接 / 模型","请求","失败 / 中断","未知用量","输入","输出","缓存读取","缓存写入","总 tokens","结构仿真调用（已识别）","流体仿真调用（已识别）","电路板调用（已识别）","未分类工具调用"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{report?.rows.map((r,i)=><tr key={i}><td>{r.name}</td><td>{r.connection_name}<small>{r.model}</small></td>{[r.calls,r.failures,r.unknown,r.input,r.output,r.cacheRead,r.cacheWrite,r.total,r.structureCalls,r.fluidCalls,r.circuitCalls,r.unclassifiedToolCalls].map((n,j)=><td key={j}>{number(n)}</td>)}</tr>)}</tbody></table>{!report?.rows.length?<p className="empty-note">此时间范围暂无模型用量。</p>:null}</div>
         <details><summary>最近请求明细（最多 500 条）</summary><div className="usage-table"><table><thead><tr><th>时间</th><th>用户</th><th>模型</th><th>状态</th><th>tokens</th><th>任务 ID</th></tr></thead><tbody>{report?.requests.map(r=><tr key={r.id}><td>{new Date(r.created).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}</td><td>{r.name}</td><td>{r.model}</td><td>{r.status}</td><td>{r.known?number(r.total):"未知"}</td><td>{r.run}</td></tr>)}</tbody></table></div></details>
       </div>}
   </section></div>;

@@ -14,7 +14,7 @@ import { Events } from "./events.ts";
 
 export async function executeRun(repo:string,data:string,jobs:Jobs,models:Models,meter:Meter,run:Run):Promise<void>{
   let child:ChildProcessWithoutNullStreams|undefined,broker:Broker|undefined,timer:ReturnType<typeof setInterval>|undefined;
-  let cancelled=false,finished=false,stderr="",failure:Error|undefined;
+  let cancelled=false,finished=false,stderr="",failure:Error|undefined,timeoutWarned=false;
   let socketDirectory:string|undefined;
   const events=new Events(jobs,run);
   try{
@@ -44,7 +44,7 @@ export async function executeRun(repo:string,data:string,jobs:Jobs,models:Models
     const deadline=Date.now()+60*60_000;
     timer=setInterval(()=>{
       cancelled=jobs.status(run.owner,run.id)==="cancelling";
-      if(cancelled || Date.now()>deadline){if(!cancelled)failure=new Error("任务超过 60 分钟时限，已停止");complete();}
+      if(cancelled)complete(); else if(!timeoutWarned && Date.now()>deadline){timeoutWarned=true;events.warning("任务已超过 60 分钟，可能仍在等待上游模型或工具响应。任务继续运行，不会因该提示自动终止。");}
     },300);
     await rpc.getState();
     if(jobs.status(run.owner,run.id)==="cancelling"){cancelled=true;complete();}

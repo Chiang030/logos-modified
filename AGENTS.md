@@ -1,3 +1,7 @@
+# LOGOS 项目接续入口
+
+处理本项目时，先读取根目录的 [`PROJECT_STATUS.md`](PROJECT_STATUS.md)，了解最新进度、服务器连接方式、历史验证证据和待办。该文件是带日期的状态快照；执行修改前需重新核实当前源码与部署状态。特别注意保护服务器上尚未提交的改动，不要以旧版交接文档或干净仓库覆盖它们。
+
 # Global development guidelines for the Deep Agents monorepo
 
 This file contains repository-wide rules for agents and contributors. Use these sources for details instead of duplicating them here:

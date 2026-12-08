@@ -9,7 +9,7 @@ import { previewKind } from "./preview-kind";
 import { CadPreview } from "./cad-preview";
 import { FileDownload } from "./file-download";
 import { FeedbackPanel, HomeLeaderboards } from "./feedback";
-import { DemoGallery } from "./demos";
+import { DemoDialog, DemoGallery } from "./demos";
 import { AdminPanel } from "./admin";
 import { SoftwareDialog } from "./software";
 import { api, query, setCsrf, upload, type Bootstrap, type Entry, type Project, type Conversation } from "./api";
@@ -66,7 +66,7 @@ function Workbench({ boot, preview }: { boot: Bootstrap; preview: boolean }): Re
 
   const [notice, setNotice] = useState(""), [selected, setSelected] = useState<string>();
   const [refresh, setRefresh] = useState(0), [picker, setPicker] = useState(false), [uploading, setUploading] = useState("");
-  const [search, setSearch] = useState(""), [adminOpen, setAdminOpen] = useState(false), [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [search, setSearch] = useState(""), [adminOpen, setAdminOpen] = useState(false), [feedbackOpen, setFeedbackOpen] = useState(false), [demosOpen, setDemosOpen] = useState(false);
   const [softwareOpen,setSoftwareOpen]=useState<false|"load"|"scan">(false);
   useEffect(() => {
     let current = true;
@@ -130,7 +130,7 @@ function Workbench({ boot, preview }: { boot: Bootstrap; preview: boolean }): Re
     <header className="web-topbar"><button className="brand" aria-label="返回项目首页" onClick={() => select(undefined)}><img src={logo} alt="LOGOS" /></button>
       <span className="top-divider" /><span className="workspace-name">工作台</span><span className="crumb">/</span><strong>{project?.name ?? "我的项目"}</strong>
       <div className="top-right">{preview ? <span className="preview-badge">只读界面预览</span> : <span className="private-badge">个人空间</span>}
-        {!preview ? <><button className="text-button" onClick={()=>setFeedbackOpen(true)}>问题 / 需求反馈</button><button className="text-button" onClick={()=>setSoftwareOpen("load")}>服务器工具</button></> : null}
+        {!preview ? <><button className="text-button demo-nav-button" aria-haspopup="dialog" aria-expanded={demosOpen} onClick={()=>setDemosOpen(true)}>标准算例</button><button className="text-button" onClick={()=>setFeedbackOpen(true)}>问题 / 需求反馈</button><button className="text-button" onClick={()=>setSoftwareOpen("load")}>服务器工具</button></> : null}
         {user.admin && !preview ? <button className="text-button" onClick={()=>setAdminOpen(true)}>管理后台</button> : null}
         <span className="avatar">{user.name.slice(0, 1)}</span><span>{user.name}</span>
         <button className="text-button" onClick={() => { if (preview) { location.href = "/"; return; } void api("/api/logout", {}).then(() => { location.href = "/"; }).catch((e) => setNotice(message(e))); }}>退出</button>
@@ -169,6 +169,7 @@ function Workbench({ boot, preview }: { boot: Bootstrap; preview: boolean }): Re
         }} /> : null}</div> : <div className="project-home"><div className="eyebrow">YOUR WORKSPACE</div><h1>让设计与仿真，<br /><span>从这里开始。</span></h1><p>选择自己的文件夹，整理资料，建立项目。<br />项目文件和对话会保存在服务器个人空间中。</p><button className="primary" onClick={() => setPicker(true)}>打开文件夹 →</button><div className="home-projects">{projects.map((item) => <button key={item.id} onClick={() => select(item)}><span>◇</span><strong>{item.name}</strong><small>{item.directory}</small></button>)}</div>{!preview ? <><DemoGallery open={value=>{select(value);setRefresh(n=>n+1);}} /><HomeLeaderboards /></> : null}</div>}
       </section>
     </div>
+    {demosOpen && !preview ? <DemoDialog close={()=>setDemosOpen(false)} open={value=>{select(value);setDemosOpen(false);setRefresh(n=>n+1);}} /> : null}
     {feedbackOpen && !preview ? <div className="admin-shade"><section className="admin-panel" role="dialog" aria-modal="true" aria-label="问题与需求反馈"><header><h1>LOGOS 反馈</h1><button aria-label="关闭反馈" onClick={()=>setFeedbackOpen(false)}>×</button></header><FeedbackPanel user={user} projectId={project?.id} sessionId={bridge?.active} /></section></div> : null}
     {softwareOpen ? <SoftwareDialog scan={softwareOpen==="scan"} close={()=>setSoftwareOpen(false)} /> : null}
     {adminOpen && user.admin ? <AdminPanel close={()=>{setAdminOpen(false);void bridge?.catalog();}} /> : null}

@@ -1,7 +1,8 @@
 import type { HostBridge } from "../../vscode-extension/webview-ui/src/hostBridge";
 import type { ExtensionToWebviewMessage, ModelOption } from "../../vscode-extension/webview-ui/src/protocol";
-import { api, type Conversation, type Project, type User } from "./api";
+import { api, uploadAttachment, type Conversation, type Project, type User } from "./api";
 import { projectFileLink } from "./file-links";
+import { attachmentTarget, type UploadedAttachment } from "./attachment-upload";
 import { requestId } from "./browser";
 
 interface Run {id:string;status:string;error?:string;created:number;}
@@ -23,6 +24,14 @@ export class BrowserBridge implements HostBridge {
       const message=error instanceof Error?error.message:"操作失败";
       this.emit({type:"runtime/error",message,fatal:false});this.notice(message);
     });
+  }
+  async uploadAttachment(file:File,signal:AbortSignal):Promise<UploadedAttachment>{
+    signal.throwIfAborted();
+    if(this.preview)throw new Error("只读预览不能上传附件");
+    const target=attachmentTarget(file,requestId());
+    await uploadAttachment(this.project.id,target.path,file,signal);
+    signal.throwIfAborted();window.dispatchEvent(new Event("logos-files-refresh"));
+    return target;
   }
   async command(command:Record<string,unknown>):Promise<void>{
     switch(command.type){

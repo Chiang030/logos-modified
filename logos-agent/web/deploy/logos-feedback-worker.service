@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare and publish owner-approved LOGOS feedback changes
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPOSITORY@/logos-agent/web
+EnvironmentFile=%h/.config/logos-web-pilot/server.env
+EnvironmentFile=%h/.config/logos-web-pilot/feedback.env
+ExecStart=/usr/bin/python3 scripts/feedback-worker.py
+UMask=0077
+TimeoutStartSec=30min

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { api, type User } from "./api.ts";
 import "./feedback.css";
+import { FeedbackUpdates } from "./feedback-updates";
+import { FeedbackChange } from "./feedback-change";
 
-interface Item { id: string; owner: string; kind: "bug" | "feature"; title: string; description: string; project: string | null; session: string | null; status: string; note: string; created: number; }
+interface Item { id: string; owner: string; kind: "bug" | "feature"; title: string; description: string; project: string | null; session: string | null; status: string; note: string; created: number; changeState?:string; }
 interface Page { items: Item[]; hasMore: boolean; }
 interface Board { usageMetric: string; feedbackMetric: string; usage: { name: string; count: number }[]; feedback: { name: string; count: number }[]; }
 const labels: Record<string, string> = { pending: "待审核", accepted: "已受理", resolved: "已解决", duplicate: "重复", rejected: "不受理" };
@@ -22,6 +24,7 @@ export function HomeLeaderboards(): React.JSX.Element {
 export interface FeedbackPanelProps { user: User; projectId?: string; sessionId?: string; }
 /** Optional IDs are explicitly opt-in references, never copied conversation text. */
 export function FeedbackPanel({ user, projectId, sessionId }: FeedbackPanelProps): React.JSX.Element {
+  const [showUpdates, setShowUpdates] = useState(false);
   const [kind, setKind] = useState("bug"), [title, setTitle] = useState(""), [description, setDescription] = useState("");
   const [attach, setAttach] = useState(false), [admin, setAdmin] = useState(false), [status, setStatus] = useState(""), [offset, setOffset] = useState(0);
   const [page, setPage] = useState<Page | null>(null), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
@@ -37,7 +40,7 @@ export function FeedbackPanel({ user, projectId, sessionId }: FeedbackPanelProps
     try { await api("/api/feedback", { kind, title, description, ...(attach ? { project: projectId, session: sessionId } : {}) }); setTitle(""); setDescription(""); setAttach(false); setOffset(0); setRevision(n => n + 1); setNotice("反馈已提交，审核状态可在下方查看。"); }
     catch (err) { setError(message(err)); } finally { setBusy(false); }
   }
-  return <section className="logos-feedback"><h2>问题反馈与功能需求</h2><p>请勿填写密码、密钥或敏感数据。只发送你填写的内容；引用不会自动附带会话正文。每24小时最多10条，相同内容不能重复提交。</p>
+  return <section className="logos-feedback"><h2>问题反馈与功能需求</h2><div className="logos-feedback-tools"><button type="button" aria-pressed={!showUpdates} onClick={()=>setShowUpdates(false)}>提交 / 我的反馈</button><button type="button" aria-pressed={showUpdates} onClick={()=>setShowUpdates(true)}>更新与解决记录</button></div>{showUpdates ? <FeedbackUpdates /> : <><p>请勿填写密码、密钥或敏感数据。只发送你填写的内容；引用不会自动附带会话正文。每24小时最多10条，相同内容不能重复提交。</p>
     <form onSubmit={event => void submit(event)}><label>类型<select value={kind} onChange={event => setKind(event.target.value)}><option value="bug">问题（Bug）</option><option value="feature">功能需求</option></select></label>
       <label>标题<input required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} /></label>
       <label>描述<textarea required maxLength={5000} rows={5} value={description} onChange={event => setDescription(event.target.value)} placeholder="请描述复现步骤、实际结果与期望结果，或需求的使用场景。" /></label>
@@ -49,8 +52,8 @@ export function FeedbackPanel({ user, projectId, sessionId }: FeedbackPanelProps
     {!page && !error && <p role="status">正在加载反馈…</p>}{page && !page.items.length && <p>暂无反馈</p>}
     {page?.items.map(item => <article key={item.id}><h4>{item.kind === "bug" ? "问题" : "需求"} · {item.title}</h4><p>{labels[item.status]} · {new Date(item.created).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}（北京时间）</p><p className="logos-feedback-description">{item.description}</p>
       {(item.project || item.session) && <p>已附带{item.session ? "会话和项目" : "项目"}引用（未读取正文）</p>}{item.note && <p className="logos-feedback-description">审核说明：{item.note}</p>}
-      {admin && user.admin && <Review item={item} self={item.owner === user.id} onSaved={() => setRevision(n => n + 1)} />}</article>)}
-    <nav aria-label="反馈分页"><button type="button" disabled={offset === 0 || !page} onClick={() => setOffset(n => Math.max(0, n - 20))}>上一页</button><span>第 {Math.floor(offset / 20) + 1} 页</span><button type="button" disabled={!page?.hasMore} onClick={() => setOffset(n => n + 20)}>下一页</button></nav>
+      {item.changeState && <FeedbackChange id={item.id} state={item.changeState} />}{admin && user.admin && <Review item={item} self={item.owner === user.id} onSaved={() => setRevision(n => n + 1)} />}</article>)}
+    <nav aria-label="反馈分页"><button type="button" disabled={offset === 0 || !page} onClick={() => setOffset(n => Math.max(0, n - 20))}>上一页</button><span>第 {Math.floor(offset / 20) + 1} 页</span><button type="button" disabled={!page?.hasMore} onClick={() => setOffset(n => n + 20)}>下一页</button></nav></>}
   </section>;
 }
 function Review({ item, self, onSaved }: { item: Item; self: boolean; onSaved: () => void }): React.JSX.Element {

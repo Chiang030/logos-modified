@@ -125,8 +125,10 @@ external URLs and paths outside the project are rejected. Combined model/sidecar
 downloads are limited to 64 MiB and 256 sidecars. Draco/Meshopt/KTX2 decoders
 are not bundled; export uncompressed GLB for these models. Animations are shown
 at their initial pose. Closing the preview cancels downloads and releases GPU
-resources. STEP/STP now supports an explicit authenticated POST to create a
-read-only tessellation with the selected Gmsh. The source stays unchanged. Preview
+resources. Opening a STEP/STP in the file panel or clicking a ready attachment
+starts its authenticated preview conversion automatically. Loading can be cancelled
+and failures retried; closing the panel aborts the request. The selected Gmsh
+creates a read-only tessellation and the source stays unchanged. Preview
 inputs are limited to 32 MiB, binary STL output to 64 MiB / one million triangles;
 Linux util-linux `prlimit` bounds virtual memory to 2 GiB, output file size and CPU.
 The converter uses one thread, including BLAS, and a 60-second execution timeout.
@@ -150,7 +152,9 @@ UI or automatic backup scheduler.
 - Feedback supports own submissions and administrator review. The authenticated
   home has active-day and accepted-feedback rankings over 30 Beijing calendar days;
   no prompt, project, token or cost details are published. Self-review is denied.
-- The home demo gallery creates private copies of verified APDL beam, Fluent
+- A persistent top-right “标准算例” button opens an accessible gallery dialog from
+  both the home view and active projects; the home gallery remains available.
+  Both create private copies of verified APDL beam, Fluent
   axisymmetric air-pipe and KiCad LED evidence plus rerun scripts. Import does not
   invoke a solver or model. Deploy `logos-agent/examples/validated-demos` with source.
   Its `structure`, `air-pipe`, and `kicad-led` subfolders each contain a README,
@@ -179,6 +183,76 @@ Chromium also tested the deployed assets on that origin with mocked APIs;
 real visual-model interpretation and logged-in production workflow acceptance are
 not claimed. See the individual example validation documents for quantitative
 results, failed attempts and scope limits.
+
+## Unified attachment composer (2026-11-14)
+
+The chat composer has one attachment picker plus file drag-and-drop anywhere in
+the chat panel. PNG/JPEG/WebP images retain inline vision preview and editing;
+other files upload through the existing project-scoped authenticated file route
+and are referenced as JSON metadata in the submitted message, not sent as inline
+file contents. The original image limits remain unchanged. Ordinary files are
+limited to eight, 64 MiB each and 128 MiB per message. UTF-8 filenames are bounded
+without truncating extensions. Upload errors can be retried or removed; incomplete
+uploads block Send. File-only messages are supported. Switching project/session
+aborts uploads and discards late results. Removing a ready attachment only removes
+the draft reference; its uploaded project file remains. Folders continue to use
+the file explorer's folder upload. Dropping files does not navigate the browser.
+
+This update does not change backend APIs. Typecheck, web/plugin builds, 64 Linux
+tests and browser picker/drop/mixed-file/retry/context regressions passed. The
+browser-only update was deployed after user confirmation without restarting web
+or worker. The original production URL and authentication guard were checked;
+deployed-asset interaction tests used mocked business APIs, not an impersonated
+production user.
+
+## Feedback maintenance history
+
+The feedback dialog includes an authenticated “更新与解决记录” view. Maintenance
+entries live in separate `feedback_updates` and `feedback_update_audit` tables,
+not in user-owned feedback. Entries preserve multiple reporters or an empty list
+when attribution is unknown. Resolution and deployment states are independent:
+resolved, partial, verification, planned; deployed, source-only, not applicable.
+Maintenance entries never count toward feedback leaderboards and cannot expose
+private project or conversation references.
+
+A local-only maintenance command imports a reviewed JSON array idempotently by
+stable ID and records changes with an explicit audit source:
+
+```sh
+node --experimental-strip-types scripts/import-feedback-updates.ts DATABASE JSON_FILE AUDIT_SOURCE
+```
+
+Back up the database with SQLite's backup API first. Confirm attribution and
+status with the requester; never invent accounts, authenticate as another user,
+or label unverified work fully resolved. No HTTP write route is added. The import
+requires an existing initialized feedback database; reporter names and production
+backfill payloads are private operational data, not source fixtures.
+
+## Engineering tool usage columns
+
+The administrator usage table and CSV include `structureCalls`, `fluidCalls`,
+`circuitCalls` and `unclassifiedToolCalls`, calculated read-only from retained
+run/tool events. A `(run ID, tool call ID)` is counted once per recognized domain,
+including failed attempts; start/progress/end snapshots and multiple model
+requests do not multiply the count. The date window uses the task's creation time
+for tool calls, while existing token metrics retain request-time semantics.
+
+Attribution is conservative: explicit simulation solver arguments/structured
+results, known MCP server names, or recognizable direct shell commands. Help,
+software discovery and environment diagnostics are excluded. Simple quoting,
+command separators, environment/timeout wrappers and redirects are understood;
+Python/cat heredoc bodies are not treated as executable shell text. Arbitrary
+Python scripts, unsupported control flow and unrecognized wrappers remain
+unclassified. These are recognized tool-call counts, not process-start counts,
+successful solves, CPU hours or physical acceptance. KiCad includes its design,
+ERC/DRC and export calls, not only SPICE.
+
+Missing event coverage is `null` (UI: unknown; CSV: empty), not a fabricated zero.
+A recognized count of zero with unclassified calls does not prove no simulation
+was performed. Raw commands, tool output and prompts are not included in the
+usage report. Existing administrator authorization and CSV escaping apply.
+Historical classification is best-effort; exact internal calls from opaque
+scripts would require explicit instrumentation in their execution backends.
 
 ## Build and tests
 

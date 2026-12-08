@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Store } from "./store.ts";
 import type { Run } from "./jobs.ts";
 import type { Protocol } from "./models.ts";
+import { engineeringUsage, type ToolCounts } from "./tool-usage.ts";
 
 export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; total: number; raw: Record<string,unknown>; }
 const count=(v:unknown): number => typeof v==="number" && Number.isSafeInteger(v) && v>=0 ? v : 0;
@@ -46,14 +47,20 @@ export class Meter {
       SUM(CASE WHEN r.known=0 THEN 1 ELSE 0 END) unknown,SUM(r.input) input,SUM(r.output) output,
       SUM(r.cache_read) cacheRead,SUM(r.cache_write) cacheWrite,SUM(r.total) total
       FROM model_requests r JOIN users u ON u.id=r.owner WHERE ${where}
-      GROUP BY r.owner,r.connection_name,r.model ORDER BY total DESC`).all(...params);
+      GROUP BY r.owner,r.connection_name,r.model ORDER BY total DESC`).all(...params) as Record<string,unknown>[];
+    const tools = engineeringUsage(this.store,start,end,owner,model);
+    const key = (row: Record<string,unknown>): string => JSON.stringify([row.owner,row.connection_name,row.model]);
+    const indexed = new Map(tools.map(row => [key({...row}),row]));
+    const empty: ToolCounts = {structureCalls:null,fluidCalls:null,circuitCalls:null,unclassifiedToolCalls:0};
+    for (const row of rows) { Object.assign(row,indexed.get(key(row)) ?? empty); indexed.delete(key(row)); }
+    for (const row of indexed.values()) rows.push({...row,calls:0,failures:0,unknown:0,input:0,output:0,cacheRead:0,cacheWrite:0,total:0});
     const requests=this.store.db.prepare(`SELECT r.id,r.owner,u.name,r.project,r.session,r.run,r.connection_name,r.model,r.created,r.status,r.known,r.input,r.output,r.cache_read,r.cache_write,r.total FROM model_requests r JOIN users u ON u.id=r.owner WHERE ${where} ORDER BY r.created DESC LIMIT 500`).all(...params);
     const users=this.store.db.prepare("SELECT id,name FROM users ORDER BY name").all();
-    return {rows,requests,users,start,end};
+    return {rows,requests,users,start,end,toolUsageNote:"三类为已识别工具调用数，非求解成功数或操作系统进程启动数；按任务创建时间归入日期，以任务ID+调用ID去重，每次调用每类最多计1。包含失败尝试；排除发现/帮助/环境诊断。仅使用明确工具名、求解器参数/结果或直接命令，不推断通用脚本内部调用；未分类项可能包含未识别仿真。无可用事件记录显示未知。KiCad包括设计、ERC/DRC和导出工具，不等同SPICE求解。"};
   }
 }
 export function csv(rows:Record<string,unknown>[]):string {
-  const fields=["name","owner","connection_name","model","calls","failures","unknown","input","output","cacheRead","cacheWrite","total"];
+  const fields=["name","owner","connection_name","model","calls","failures","unknown","input","output","cacheRead","cacheWrite","total","structureCalls","fluidCalls","circuitCalls","unclassifiedToolCalls"];
   const cell=(value:unknown):string => { let s=String(value??"");if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'; };
   return "\uFEFF"+[fields.map(cell).join(","),...rows.map(row=>fields.map(key=>cell(row[key])).join(","))].join("\r\n");
 }
